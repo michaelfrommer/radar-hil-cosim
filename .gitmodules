@@ -1,0 +1,6 @@
+[submodule "external/radar_3666"]
+	path = external/radar_3666
+	url = https://github.com/michaelfrommer/fpga-ultrasonic-radar
+[submodule "external/emulator_3783"]
+	path = external/emulator_3783
+	url = https://github.com/tomerziv123/FPGA-Final-Project
