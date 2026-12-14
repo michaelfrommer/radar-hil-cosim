@@ -1,0 +1,49 @@
+# ignore ModelSim generated files and directories (temp files and so on)
+[_@]*
+
+# ignore compilation output of ModelSim
+*.mti
+*.dat
+*.dbs
+*.psm
+*.bak
+*.cmp
+*.jpg
+*.html
+*.bsf
+
+# ignore simulation output of ModelSim
+wlf*
+*.wlf
+*.vstf
+*.ucdb
+cov*/
+transcript*
+sc_dpiheader.h
+vsim.dbg
+
+# Windows
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Quartus generated files and directories
+db/
+incremental_db/
+output_files/
+*.sof
+*.pof
+*.rbf
+*.jdi
+*.qws
+*.summary
+*.pin
+
+
+# Icarus Verilog & GTKWave simulation outputs
+*.vvp
+*.vcd
+*.lxt
+*.lxt2
+*.fst
+*.ghw
