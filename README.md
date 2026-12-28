@@ -13,10 +13,10 @@ radar-hil-cosim/
 ├── external/
 │   ├── radar_3666/          # Submodule: Project #3666 (Radar & Tracking System)
 │   └── emulator_3783/       # Submodule: Project #3783 (Stimulus Hardware Emulator)
-├── tb/
-│   └── tb_dual_fpga_manual_loop.v   # End-to-end co-simulation testbench
-├── sim/                     # Simulation scripts (.do for ModelSim/Questa, .vvp outputs)
-├── .gitattributes           # Enforces LF line endings across Windows/Linux/macOS
+├── sim/
+│   ├── tb_hil_cosim.v       # Self-checking co-simulation testbench
+│   └── run_cosim.ps1        # Compile and run script (Icarus or ModelSim/Questa)
+├── sim_build/               # Created by the script: file list, compiled output, waveform
 └── README.md
 ```
 
@@ -50,86 +50,54 @@ git commit -m "Update RTL submodules to latest verified commits"
 
 | Signal | Direction | Source (`radar_3666`) | Destination (`emulator_3783`) | Notes |
 | :--- | :---: | :--- | :--- | :--- |
-| **Host UART RX** | PC -> Radar | TB `u_host_tx` | `radar_top_level.iRx_serial` | 4-byte command frames (`115200` 8N1) |
-| **Scanner PWM** | Radar -> Emulator | `radar_top_level.scan_pwm` | `emulator_top.scan_pwm` | 50 Hz servo PWM (`1000–2000 us`) |
-| **Status UART TX** | Emulator -> PC | `emulator_top.o_Tx_Serial` | TB `u_host_rx` | 2-byte status frames `[0xFF, angle]` |
-| **Tracker / Echo / Trig** | TBD | Tied off (`0`) | Tied off (`0`) | Reserved for full closed-loop HIL stage |
+| **Host UART RX** | PC -> Radar | Testbench | `radar_top_level.iRx_serial` | 4-byte command frames (`115200` 8N1) |
+| **Scanner PWM** | Radar -> Emulator | `radar_top_level.servo_pwm_scan` | `emulator_top.scan_pwm` | 50 Hz servo PWM (`1000–2000 us`) |
+| **Status UART TX** | Emulator -> PC | `emulator_top.o_Tx_Serial` | Testbench | 2-byte status frames `[0xFF, angle]` |
+| **Scanner Trig / Echo** | Radar <-> Testbench | `us_trigger_scan`, `us_echo_scan` | Not connected | The testbench returns a ~30 cm echo |
+| **Tracker Trig / Echo** | TBD | `us_echo_track` tied to `0` | Not connected | Reserved for full closed-loop HIL stage |
+
+The testbench shortens the UART bit time and the PWM period to save simulation time. The PWM pulse widths are the real ones.
 
 ---
 
 ## 4. Running Simulations
 
-### Option A: Quick Simulation in VS Code (Icarus Verilog)
-Ensure `iverilog` and `vvp` are installed and in your system `PATH`.
+From the repository root, in PowerShell:
 
-1. Compile (note that shared Soft IP like `UART_top.v` is compiled **once** from `radar_3666` to avoid duplicate module definitions):
-```bash
-iverilog -g2001 -o sim/cosim.vvp \
-    -I external/radar_3666/rtl/common \
-    tb/tb_dual_fpga_manual_loop.v \
-    external/radar_3666/rtl/radar_top_level.v \
-    external/radar_3666/rtl/common/*.v \
-    external/radar_3666/rtl/uart_ip/*.v \
-    external/radar_3666/rtl/uart_if/*.v \
-    external/radar_3666/rtl/main_ctrl/*.v \
-    external/radar_3666/rtl/servo_ctrl/*.v \
-    external/radar_3666/rtl/ui_led/*.v \
-    external/emulator_3783/rtl/emulator_top.v \
-    external/emulator_3783/rtl/pwm2angle.v \
-    external/emulator_3783/rtl/status_tx.v \
-    external/emulator_3783/rtl/leds_ctrl.v
+```powershell
+.\sim\run_cosim.ps1          # Icarus Verilog (default)
+.\sim\run_cosim.ps1 -Wave    # Same, then opens the waveform in GTKWave
+.\sim\run_cosim.ps1 -Simulator modelsim
 ```
 
-2. Run:
-```bash
-vvp sim/cosim.vvp
-```
+- **Icarus** needs `iverilog` and `vvp` in your `PATH`, and `gtkwave` for `-Wave`.
+- **ModelSim/Questa** needs `vlib`, `vlog` and `vsim` in your `PATH`, and a valid license. This option compiles without errors in Questa 2023.3, but the simulation itself has not been run there yet.
 
----
+The script collects the RTL files of both projects. Modules that exist in both (`UART_top`, `pulse_stretch`) are compiled once, from `radar_3666`.
 
-### Option B: Intel Quartus Prime / ModelSim / Questa (Recommended for Full System)
-Because both projects instantiate the advisor's `UART_top` Soft IP (and potentially `pulse_stretch`), compiling everything into a single `work` library in ModelSim/Questa will cause module overwrites. Use **separate libraries (`radar_lib` and `emu_lib`)** via a `.do` script (`sim/run_quartus_cosim.do`):
+### What the Testbench Checks
+The radar scans from 40 to 60 degrees. The run passes only if:
 
-```tcl
-# Create isolated libraries for each FPGA design
-vlib work
-vlib radar_lib
-vlib emu_lib
+1. The emulator decodes 40, 50 and 60 degrees, in this order.
+2. At every `us_trigger_scan`, the last completed PWM pulse matches the angle in `curr_idx_scan`.
+3. At every `meas_done_scan`, `dist_scan` is 28 to 31 cm.
+4. A measurement at 60 degrees completes before the 200 ms timeout.
 
-# 1. Compile Project #3666 (Radar) into radar_lib
-vlog -work radar_lib +incdir+../external/radar_3666/rtl/common \
-    ../external/radar_3666/rtl/common/*.v \
-    ../external/radar_3666/rtl/uart_ip/*.v \
-    ../external/radar_3666/rtl/uart_if/*.v \
-    ../external/radar_3666/rtl/main_ctrl/*.v \
-    ../external/radar_3666/rtl/servo_ctrl/*.v \
-    ../external/radar_3666/rtl/ui_led/*.v \
-    ../external/radar_3666/rtl/radar_top_level.v
+Look for `HIL CO-SIM PASSED!` at the end of the output. **Do not rely on the exit code:** the script also returns 0 when a check fails.
 
-# 2. Compile Project #3783 (Emulator) into emu_lib
-vlog -work emu_lib \
-    ../external/emulator_3783/rtl/uart/*.v \
-    ../external/emulator_3783/rtl/*.v
-
-# 3. Compile Top-Level Co-Sim Testbench into work
-vlog -work work ../tb/tb_dual_fpga_manual_loop.v
-
-# 4. Launch simulation resolving sub-modules from their respective libraries
-vsim -voptargs=+acc -L radar_lib -L emu_lib work.tb_dual_fpga_manual_loop
-add wave -r /*
-run -all
-```
-
-To run from ModelSim / Questa Intel FPGA Edition:
-1. Open ModelSim/Questa (or launch via **Quartus Prime -> Tools -> Run Simulation Tool -> RTL Simulation**).
-2. `cd` into the `sim/` directory and execute:
-```tcl
-do run_quartus_cosim.do
-```
+The waveform is saved to `sim_build/hil_cosim.vcd`. Each run overwrites it.
 
 ---
 
 ## 5. Verification Milestones
-- [x] **Stage 1 (Manual Path):** `PC UART TX` -> `Radar uart_if / main_ctrl` -> `scan_pwm` -> `Emulator pwm2angle / status_tx` -> `PC UART RX`.
+- [x] **Stage 1 (Manual Path):** `PC UART TX` -> `Radar uart_if / main_ctrl` -> `servo_pwm_scan` -> `Emulator pwm2angle / status_tx` -> `PC UART RX`.
 - [ ] **Stage 2 (Autonomous Scan & Echo):** Connect `scan_trig` / `scan_echo` and verify 37-cell spatial map generation in `World_Model_Builder`.
 - [ ] **Stage 3 (Closed-Loop Dual-Servo Tracking):** Connect `track_pwm`, `track_trig`, and `track_echo` with moving target scenarios in `emulator_top`.
+
+---
+
+## 6. Open Tasks
+Task and bug numbers refer to `HANDOFF.md` and `docs/decisions/GAP_REGISTER.md` in `radar_3666`.
+
+- [ ] **Set `REVERB_CLKS` back to `2000`** for both sensors in `sim/tb_hil_cosim.v`, after tasks 7 and 8 are done. The current value, `200_000`, hides bugs B4 and B13 in simulation and does not fix them. With `2000`, check 2 above fails today, because the radar triggers before the servo reaches the new angle. After the two tasks it should pass.
+- [ ] **Return a non-zero exit code from `sim/run_cosim.ps1` when a check fails.** Today the script returns 0 even if the output says `HIL CO-SIM COMPLETED WITH ... ERROR(S)`.
