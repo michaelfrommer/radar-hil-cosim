@@ -47,3 +47,6 @@ output_files/
 *.lxt2
 *.fst
 *.ghw
+
+# Co-simulation build folder, recreated by sim/run_cosim.ps1
+sim_build/
